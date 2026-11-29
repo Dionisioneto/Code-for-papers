@@ -43,7 +43,7 @@ gen.joint.cure.dgompertz = function(n, alpha, gammas, sd.fr, betas.fixed, sd.e1,
   b_slo = MVnorm[,2]
   b_sloY = rep(b_slo, each=nmesindiv) # b1
   
-  binXs = rbinom(n, 1, 0.75) # binary covariate 1
+  binXs = rbinom(n, 1, 0.85) # binary covariate 1
 
   bin = rep(rbinom(n, 1, 0.5), each=nmesindiv)
   #ctsX = round(runif(n, 0, 1), 5) # continuous covariate
@@ -79,19 +79,12 @@ gen.joint.cure.dgompertz = function(n, alpha, gammas, sd.fr, betas.fixed, sd.e1,
   colnames(survDat) = c("time", "delta")
   survDat = data.frame(id=1:n, survDat, binXs, b_int, b_slo, p_par)
   
-  
-  # 1. Traz o tempo de sobrevivência/censura para o dataset longitudinal
   longDat = merge(longDat, survDat[, c("id", "time")], by="id")
-  
-  # 2. Mantém apenas as medidas longitudinais que ocorreram ANTES ou NO MOMENTO do evento/censura
   longDat = longDat[longDat$timej <= longDat$time, ]
-  
-  # 3. Remove a coluna 'time' do dataset longitudinal (mantém o dataset limpo, pois 'time' já está no survDat)
   longDat$time = NULL
   
-  # 4. (Opcional, mas recomendado) Reordena os dados por indivíduo e tempo
   longDat = longDat[order(longDat$id, longDat$timej), ]
-  rownames(longDat) = NULL # reseta os índices das linhas
+  rownames(longDat) = NULL 
   
   # ---------------------------------------------------------
   
@@ -161,13 +154,11 @@ ctrl_stan_like = list(
   # r (2 random effects + 1) for the degress of freedom
   priorRandom = list(r = 3, R = 1), 
   
-  # PC prior para a frailty. 
-  # inv gamma(alpha=0.001, beta=0.001) forces the density to low values
-  # the pc prior is a better choice and the parameters chosen ensures 
   # P(sd frailty > 1) = 0.05, in the log-scale, it allow for a big variation
   # in the individual risk
   
-  priorFrailty = list(prior = "pc.prec", param = c(1, 0.1)),
+  #priorFrailty = list(prior = "pc.prec", param = c(1, 0.1)),
+  priorFrailty = list(alpha=4, beta=1),
   
   # A higher uncertainty beacause this parameter palys a big role of identifying cure fraction 
   baselineHyper = list(
@@ -187,8 +178,6 @@ mdjoint = joint(formSurv = formsurv,
                 family=c("gaussian"), dataLong=list(longdata),
                 timeVar="timej", assoc=c("SRE_ind"), 
                 corLong=F,run=T, control=ctrl_stan_like)
-
-
 
 
 

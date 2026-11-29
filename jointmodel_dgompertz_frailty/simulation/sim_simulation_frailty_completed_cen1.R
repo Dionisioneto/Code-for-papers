@@ -125,7 +125,7 @@ ctrl_stan_like = list(
   # the pc prior is a better choice and the parameters chosen ensures 
   # P(sd frailty > 1) = 0.05, in the log-scale, it allow for a big variation
   # in the individual risk
-  priorFrailty = list(prior = "pc.prec", param = c(1, 0.01)),
+  priorFrailty = list(prior = "pc.prec", param = c(1, 0.05)),
   # A higher uncertainty beacause this parameter palys a big role of identifying cure fraction 
   baselineHyper = list(
     alpha = list(prior = "normal", param = c(0, 0.01), initial = -1)
@@ -209,8 +209,8 @@ names(parameters)=c("alpha","gamma0","gamma1", "gamma2","psi1", "sd.frailty0",
 
 
 ##  Monte Carlo studies
-niter = 200
-nsamples = c(1000)
+niter = 1000
+nsamples = c(100, 300, 500, 1000)
 
 ## table for parameters
 tc_vals = c(0.5, 1, 3, 5, 10, 15, 20, 25, 30, 35, 40)
@@ -254,7 +254,7 @@ save_points = seq(100,1000,100)
 max_tentativas = 10 
 
 for(j in 1:(length(nsamples))){
-  for (i in 6:niter) {
+  for (i in 1:niter) {
     
     sucesso = FALSE 
     tentativas = 0
@@ -441,7 +441,7 @@ for(j in 1:(length(nsamples))){
         gamma_b11_s = sapply(samples_post, function(x) x$hyperpar["Beta for SRE_timej_L1_S1"])
         
         sre_int_L1_weighted = t(t(int_L1_s) * gamma_b01_s)
-        sre_slp_L1_weighted = t(t(int_L1_s) * gamma_b11_s)
+        sre_slp_L1_weighted = t(t(slp_L1_s) * gamma_b11_s)
         
         W = as.matrix(survdata[,"binXs"])
         W_eff = W %*% psi_pm_s

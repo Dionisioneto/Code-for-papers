@@ -3,222 +3,29 @@ library(dplyr)
 library(INLA)
 library(INLAjoint)
 library(survival)
-setwd("~/Desktop/PhD/01_Joint_Model_Defective_Frailty/application")
-
-ca153_long = read.csv2("ca153_long.csv")
-cea_long = read.csv2("cea_long.csv")
-cancer_patient_final = read.csv2("cancer_patient_final.csv")
-
-cancer_patient_final$cat_age_risk = (cancer_patient_final$CURRENT_AGE_DEID < 65)
-
-cancer_patient_final$PRIOR_MED_TO_MSK = as.factor(cancer_patient_final$PRIOR_MED_TO_MSK)
-cancer_patient_final$PRIOR_MED_TO_MSK = relevel(cancer_patient_final$PRIOR_MED_TO_MSK, ref = "No prior medications")
-
-#levels(cancer_patient_final$PRIOR_MED_TO_MSK) 
-cancer_patient_final2 = cancer_patient_final %>% filter(PRIOR_MED_TO_MSK!="Unknown") 
-
-kmfit = survfit(Surv(TimeS, Delta)~prior_med,  data = cancer_patient_final2)
-
-dim(cancer_patient_final2)
-plot(kmfit)
-
-cea_long2 = cea_long %>%
-  filter(id_p %in% cancer_patient_final2$id_p) 
-
-ca153_long2 =
-  ca153_long %>%
-  filter(id_p %in% cancer_patient_final2$id_p)
-
-
-cp1 = cea_long2 %>%
-  group_by(ID) %>%
-  summarise(n_measures = n())
-
-cp2 = ca153_long2 %>%
-  group_by(ID) %>%
-  summarise(n_measures = n())
-
-summary(cp1$n_measures)
-summary(cp2$n_measures)
-
-
-dim(cea_long2)
-dim(ca153_long2)
-
-
-ctrl = list(
-  int.strategy = "ccd", ## "eb" for velocity and ccd to generate posterior samples
-  cfg = TRUE,
-  cmin = 0,
-  
-  priorFixed = list(mean = 0, prec = 0.01,
-                    mean.intercept = 0, prec.intercept = 0.01),
-  priorAssoc = list(mean = 0, prec = 0.01),
-  
-  priorSRE_ind = list(mean = 0, prec = 0.01),
-  
-  # Wishart for var-cov of random effects.
-  priorRandom = list(r = 5, R = 1), 
-  
-  # PC prior for frailty. 
-  # P(sd frailty > 1) = 0.01
-  priorFrailty = list(prior = "pc.prec", param = c(1, 0.01)),
-  
-  baselineHyper = list(
-    alpha = list(prior = "normal", param = c(0, 0.01), initial = -1)
-  )
-)
-
-## fitting the survival model with frailty
-set.seed(127)
-survpart_frailty = joint(formSurv = inla.surv(time = TimeS, event = Delta) ~ prior_med  + (1 | id_p), 
-                         control=ctrl,
-                          basRisk = "dgompertzsurv", 
-                          id = "id_p", 
-                          dataSurv = cancer_patient_final2)
-
-summary(survpart_frailty, sdcor=T)
-
-
-## Joint model
-## Model with gaussian assumptions for the random effects
-
-formsurv = inla.surv(time = TimeS, event = Delta) ~ prior_med  + (1 | id_p)
-form_cea = log_CEA ~ timej + cat_age_risk + (1+timej|id_p)
-form_ca153 = log_CA153 ~ timej + HR + (1+timej|id_p)
-
-
-set.seed(123)
-joint_dgompertz = joint(formSurv = formsurv,
-                        basRisk = "dgompertzsurv",
-                        id = "id_p", dataSurv = cancer_patient_final2,
-                        formLong=list(form_cea,form_ca153),
-                        family=c("gaussian","gaussian"), dataLong=list(cea_long2,ca153_long2),
-                        timeVar="timej", assoc=c("SRE_ind","SRE_ind"),
-                        corLong=T,run=T, control=ctrl)
-
-summary(joint_dgompertz, sdcor=T, digits=3)
-
-#saveRDS(joint_dgompertz, file = "3joint_dgompertz.rds")
-
-#joint_dgompertz=readRDS("3joint_dgompertz.rds")
-
-round(joint_dgompertz$summary.fixed,digits=3)
-round(joint_dgompertz$summary.hyperpar,digits=3)
-
-# Survival
-round(summary(joint_dgompertz, sdcor = TRUE)$SurvEff[[1]][1,], digits = 3)
-round(joint_dgompertz$summary.fixed[1,],digits = 3)
-round(summary(joint_dgompertz, sdcor = TRUE)$SurvEff[[1]][3,], digits = 3)
-round(summary(joint_dgompertz, sdcor = TRUE)$AssocLS, digits = 3)
-round(summary(joint_dgompertz, sdcor = TRUE)$ReffListS[[1]],digits = 3)
-
-# Longitudinal
-round(summary(joint_dgompertz, sdcor = TRUE)$FixedEff[[1]], digits = 3)
-round(summary(joint_dgompertz, sdcor = TRUE)$FixedEff[[2]], digits = 3)
-
-## Var-Cov matrix
-round(summary(joint_dgompertz, sdcor = TRUE)$ReffList[[1]], digits = 3)
-
-
-
-# Resumo dos resultados
-summary(joint_dgompertz, sdcor=TRUE)
-
-
-## generating samples
-set.seed(1234) ## Seed for R
-inla.seed = 1234 ## seed for R INLA in C
-
-ns=1000
-samples_post = inla.posterior.sample(ns, joint_dgompertz, seed = inla.seed) # For latent
-
-names(joint_dgompertz)
-joint_dgompertz$names.fixed
-joint_dgompertz$misc$configs$contents
-
-# Defining valid IDs and extracting number of samples
-ids_valid1 = 1:nrow(cancer_patient_final2)
-ids_valid2 = (nrow(cancer_patient_final2)+1):(2*nrow(cancer_patient_final2))
-ids_valid3 = (2*nrow(cancer_patient_final2)+1):(3*nrow(cancer_patient_final2))
-ids_valid4 = (3*nrow(cancer_patient_final2)+1):(4*nrow(cancer_patient_final2))
-
-
-# 1. Extracting scalar parameters across all samples (resulting in vectors of length ns)
-alpha_s = sapply(samples_post, function(x) x$hyperpar["alpha parameter for dGompertz-surv[3]"])
-mu_s = exp(sapply(samples_post, function(x) x$latent["Intercept_S1:1", 1]))
-psi_pm_s = sapply(samples_post, function(x) x$latent["prior_med_S1:1", 1])
-
-## Random effects (latent)
-call_int_L1 = paste0("IDIntercept_L1:", ids_valid1)
-call_slp_L1 = paste0("IDtimej_L1:", ids_valid2)
-call_int_L2 = paste0("IDIntercept_L2:", ids_valid3)
-call_slp_L2 = paste0("IDtimej_L2:", ids_valid4)
-
-int_L1_s = sapply(samples_post, function(x) x$latent[call_int_L1, 1])
-slp_L1_s = sapply(samples_post, function(x) x$latent[call_slp_L1, 1])
-int_L2_s = sapply(samples_post, function(x) x$latent[call_int_L2, 1])
-slp_L2_s = sapply(samples_post, function(x) x$latent[call_slp_L2, 1])
-
-
-dim(int_L1_s)
-
-# Result: A matrix with 1000 rows (samples) and length(times) columns.
-# Extracting vector parameters (resulting in matrices of 915 rows x 1000 columns)
-# Each column represents one complete posterior sample for all 915 patients
-
-frailty_s = sapply(samples_post, function(x) x$latent[paste0("IDIntercept_S1:", ids_valid1), 1])
-
-gamma_b01_s = sapply(samples_post, function(x) x$hyperpar["Beta for SRE_Intercept_L1_S1"])
-gamma_b11_s = sapply(samples_post, function(x) x$hyperpar["Beta for SRE_timej_L1_S1"])
-gamma_b02_s = sapply(samples_post, function(x) x$hyperpar["Beta for SRE_Intercept_L2_S1"])
-gamma_b12_s = sapply(samples_post, function(x) x$hyperpar["Beta for SRE_timej_L2_S1"])
-
-
-sre_int_L1_weighted = t(t(int_L1_s) * gamma_b01_s)
-sre_slp_L1_weighted = t(t(int_L1_s) * gamma_b11_s)
-sre_int_L2_weighted = t(t(int_L1_s) * gamma_b02_s)
-sre_slp_L2_weighted = t(t(int_L1_s) * gamma_b12_s)
-
-# Covariate matrix W
-W = as.matrix(cancer_patient_final2[, "prior_med"])
-
-# Matrix multiplication: W (915 x 2) %*% psi_mat (2 x 1000) 
-#W_eff = W %*% psi_mat
-W_eff = W %*% psi_pm_s
-
-inner_sum = frailty_s + W_eff + 
-  sre_int_L1_weighted + sre_slp_L1_weighted + 
-  sre_int_L2_weighted + sre_slp_L2_weighted
-
-ratio_s = mu_s / alpha_s
-
-inner_exp_scaled = t( t(exp(inner_sum)) * ratio_s )
-
-p_cures_t = exp(inner_exp_scaled)
-
-# Transposing to achieve the final requested dimension (1000 rows x 915 columns)
-p_cures = t(p_cures_t)
-
-dim(p_cures) 
-
-head(p_cures)
-#p_est=colMeans(p_cures)
-p_est=apply(p_cures, MARGIN = 2, FUN = mean)
-p_pop_est=median(p_est)
-
-p_quantiles=quantile(p_est, probs = c(0.025,0.975))
-
-kmfit=survfit(Surv(TimeS, Delta)~1, data=cancer_patient_final2)
-plot(kmfit)
-abline(h=p_pop_est, col="red",lwd=2)
-abline(h=quantile(p_est, probs = c(0.025,0.975)), lty=2)
-
 
 library(ggplot2)
 library(broom)
 
-kmfit = survfit(Surv(TimeS, Delta) ~ prior_med, data = cancer_patient_final2)
+
+# setwd("C:\\Users\\dadsn\\Documents\\Code-for-papers\\jointmodel_dgompertz_frailty\\data")
+
+ca153_long = read.csv2("ca153_long.csv")
+cea_long = read.csv2("cea_long.csv")
+cancer_patient = read.csv2("cancer_patient.csv")
+
+cancer_patient$prior_med <- factor(
+  cancer_patient$prior_med,
+  levels = c("No_Prior", "Prior", "Unknown")
+)
+
+
+# ============================================================
+# Non-parametric Kaplan-Meier survival curve
+# ============================================================
+
+
+kmfit = survfit(Surv(timeS, delta) ~ prior_med, data = cancer_patient)
 kmfit_tidy = tidy(kmfit)
 
 text = sprintf("%.3f (%.3f; %.3f)", 
@@ -226,12 +33,15 @@ text = sprintf("%.3f (%.3f; %.3f)",
                p_quantiles[1], p_quantiles[2])
 
 ggplot(kmfit_tidy, aes(x = time, y = estimate, color = strata)) +
-  geom_step(linewidth = 1.5) +
+  geom_step(linewidth = 2) +
   
   scale_color_manual(
     name = "Prior Medication",
-    values = c("prior_med=1" = "darkred", "prior_med=0" = "steelblue"),
-    labels = c("prior_med=1" = "Yes", "prior_med=0" = "No")
+    values = c("prior_med=No_Prior" = "steelblue", 
+               "prior_med=Prior" = "darkred",
+               "prior_med=Unknown" = "orange4"),
+    
+    labels = c("prior_med=No_Prior" = "No", "prior_med=Prior" = "Yes", "prior_med=Unknown" = "Unknown")
   ) +
   
   scale_y_continuous(
@@ -249,23 +59,301 @@ ggplot(kmfit_tidy, aes(x = time, y = estimate, color = strata)) +
     legend.position = c(0.98, 0.98), 
     legend.justification = c(1, 1), 
     legend.margin = margin(t = 5, r = 10, b = 5, l = 10),
-    legend.title = element_text(size = 20),
-    legend.text  = element_text(size = 22),
-    strip.text   = element_text(size = 22),
+    legend.title = element_text(size = 30),
+    legend.text  = element_text(size = 30),
+    strip.text   = element_text(size = 30),
     panel.grid.minor = element_blank(),
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)), 
-    axis.title.y = element_text(size = 22,  margin = margin(r = 15)), 
+    axis.title.x = element_text(size = 30, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 30,  margin = margin(r = 15)), 
     
-    axis.text.x = element_text(size = 20, color = "black"), 
-    axis.text.y = element_text(size = 20, color = "black"),
+    axis.text.x = element_text(size = 30, color = "black"), 
+    axis.text.y = element_text(size = 30, color = "black"),
     
     axis.ticks = element_line(linewidth = 1, color = "black")
   )
 
-## Ploting the individual cures
+
+dim(cancer_patient)
+dim(cea_long)
+dim(ca153_long)
+
+
+# ============================================================
+# Compute descriptive statistics of biomarkers
+# ============================================================
+
+desc_biomarker = function(data, biomarker, id_col, value_col) {
   
-idx_group1 = W[,1]==0
-color_group = "steelblue"  #"darkred" 
+  x = data[[value_col]]
+  id = data[[id_col]]
+  
+  tibble(
+    Biomarker = biomarker,
+    n = sum(!is.na(x)),
+    N = n_distinct(id[!is.na(x)]),
+    Mean = sprintf("%.3f", mean(x, na.rm = TRUE)),
+    SD = sprintf("%.3f", sd(x, na.rm = TRUE)),
+    Median = sprintf("%.3f", median(x, na.rm = TRUE)),
+    Q1 = sprintf("%.3f", quantile(x, 0.25, na.rm = TRUE, names = FALSE)),
+    Q3 = sprintf("%.3f", quantile(x, 0.75, na.rm = TRUE, names = FALSE)),
+    Min = sprintf("%.3f", min(x, na.rm = TRUE)),
+    Max = sprintf("%.3f", max(x, na.rm = TRUE)),
+    P95 = sprintf("%.3f", quantile(x, 0.95, na.rm = TRUE, names = FALSE)),
+    Missing_pct = sprintf("%.3f", 100 * mean(is.na(x)))
+  )
+}
+
+stats_CEA = desc_biomarker(
+  cea_long, "cea", "ID", "cea"
+)
+stats_logCEA = desc_biomarker(
+  cea_long, "log_cea", "ID", "log_cea"
+)
+
+stats_CEA
+stats_logCEA
+
+stats_CA153 = desc_biomarker(
+  ca153_long, "ca153", "ID", "ca153"
+)
+stats_logCA153= desc_biomarker(
+  ca153_long, "log_ca153", "ID", "log_ca153"
+)
+
+stats_CA153
+stats_logCA153
+
+
+# ============================================================
+# Setting the priors and other inla 
+# ============================================================
+
+ctrl = list(
+  int.strategy = "ccd", ## "eb" for velocity and ccd to generate posterior samples
+  cfg = TRUE,
+  cmin = 0,
+  
+  priorFixed = list(mean = 0, prec = 0.01,
+                    mean.intercept = 0, prec.intercept = 0.01),
+  priorAssoc = list(mean = 0, prec = 0.01),
+  
+  priorSRE_ind = list(mean = 0, prec = 0.01),
+  
+  # Wishart for var-cov of random effects.
+  priorRandom = list(r = 5, R = 1), 
+  
+  # PC prior for frailty. 
+  # P(sd frailty > 1) = 0.05
+  priorFrailty = list(prior = "pc.prec", param = c(1, 0.05)),
+  
+  baselineHyper = list(
+    alpha = list(prior = "normal", param = c(0, 0.01), initial = -1)
+  ),
+  control = list(num.threads = "1:1")
+)
+
+# ============================================================
+# Fitting survival with frailty
+# ============================================================
+
+set.seed(456)
+survpart_frailty = joint(formSurv = inla.surv(time = timeS, event = delta) ~ prior_med  + (1 | id_p), 
+                         control=ctrl,
+                          basRisk = "dgompertzsurv", 
+                          id = "id_p", 
+                          dataSurv = cancer_patient)
+
+summary(survpart_frailty, sdcor=T)
+
+# ============================================================
+# Fitting joint models
+# ============================================================
+
+## Joint model (no frailty)
+## Model with gaussian assumptions for the random effects
+
+formsurv = inla.surv(time = timeS, event = delta) ~ prior_med  
+form_cea = log_cea ~ timeL + cat_age_risk + (1+timeL|id_p)
+form_ca153 = log_ca153 ~ timeL + cat_age_risk  + (1+timeL|id_p)
+
+
+set.seed(12)
+joint_dgompertz_nofrailty = joint(formSurv = formsurv,
+                        basRisk = "dgompertzsurv",
+                        id = "id_p", dataSurv = cancer_patient,
+                        formLong=list(form_cea,form_ca153),
+                        family=c("gaussian","gaussian"), dataLong=list(cea_long,ca153_long),
+                        timeVar="timeL", assoc=c("SRE_ind","SRE_ind"),
+                        corLong=T,run=T, control=ctrl)
+
+## Joint model
+## Model with gaussian assumptions for the random effects
+
+formsurv = inla.surv(time = timeS, event = delta) ~ prior_med  + (1 | id_p)
+form_cea = log_cea ~ timeL + cat_age_risk + (1+timeL|id_p)
+form_ca153 = log_ca153 ~ timeL + cat_age_risk  + (1+timeL|id_p)
+
+
+set.seed(12)
+joint_dgompertz = joint(formSurv = formsurv,
+                        basRisk = "dgompertzsurv",
+                        id = "id_p", dataSurv = cancer_patient,
+                        formLong=list(form_cea,form_ca153),
+                        family=c("gaussian","gaussian"), dataLong=list(cea_long,ca153_long),
+                        timeVar="timeL", assoc=c("SRE_ind","SRE_ind"),
+                        corLong=T,run=T, control=ctrl)
+
+# Frailty
+# Survival
+round(summary(joint_dgompertz, sdcor = TRUE)$SurvEff[[1]][1,], digits = 3)
+round(joint_dgompertz$summary.fixed[1,],digits = 3)
+round(summary(joint_dgompertz, sdcor = TRUE)$SurvEff[[1]][3:4,], digits = 3)
+
+round(summary(joint_dgompertz, sdcor = TRUE)$AssocLS, digits = 3)
+round(summary(joint_dgompertz, sdcor = TRUE)$ReffListS[[1]],digits = 3)
+
+# Longitudinal
+round(summary(joint_dgompertz, sdcor = TRUE)$FixedEff[[1]], digits = 3)
+round(summary(joint_dgompertz, sdcor = TRUE)$FixedEff[[2]], digits = 3)
+
+## Var-Cov matrix
+round(summary(joint_dgompertz, sdcor = TRUE)$ReffList[[1]], digits = 3)
+
+summary(joint_dgompertz, sdcor=TRUE)
+
+# No frailty
+# Survival
+round(summary(joint_dgompertz_nofrailty, sdcor = TRUE)$SurvEff[[1]][1,], digits = 3)
+round(joint_dgompertz_nofrailty$summary.fixed[1,],digits = 3)
+round(summary(joint_dgompertz_nofrailty, sdcor = TRUE)$SurvEff[[1]][3:4,], digits = 3)
+
+round(summary(joint_dgompertz_nofrailty, sdcor = TRUE)$AssocLS, digits = 3)
+
+# Longitudinal
+round(summary(joint_dgompertz_nofrailty, sdcor = TRUE)$FixedEff[[1]], digits = 3)
+round(summary(joint_dgompertz_nofrailty, sdcor = TRUE)$FixedEff[[2]], digits = 3)
+
+## Var-Cov matrix
+round(summary(joint_dgompertz_nofrailty, sdcor = TRUE)$ReffList[[1]], digits = 3)
+
+# Resumo dos resultados
+summary(joint_dgompertz_nofrailty, sdcor=TRUE)
+
+
+# ============================================================
+# Generating posterior samples
+# ============================================================
+
+set.seed(1234) ## Seed for R
+inla.seed = 1234 ## seed for R INLA in C
+
+ns=1000
+samples_post = inla.posterior.sample(ns, joint_dgompertz, seed = inla.seed) # For latent
+
+names(joint_dgompertz)
+joint_dgompertz$names.fixed
+joint_dgompertz$misc$configs$contents
+
+# Defining valid IDs and extracting number of samples
+ids_valid1 = 1:nrow(cancer_patient)
+ids_valid2 = (nrow(cancer_patient)+1):(2*nrow(cancer_patient))
+ids_valid3 = (2*nrow(cancer_patient)+1):(3*nrow(cancer_patient))
+ids_valid4 = (3*nrow(cancer_patient)+1):(4*nrow(cancer_patient))
+
+
+# 1. Extracting scalar parameters across all samples (resulting in vectors of length ns)
+alpha_s = sapply(samples_post, function(x) x$hyperpar["alpha parameter for dGompertz-surv[3]"])
+mu_s = exp(sapply(samples_post, function(x) x$latent["Intercept_S1:1", 1]))
+psi_pm_s = sapply(samples_post, function(x) x$latent["prior_medPrior_S1:1", 1])
+psi_unk_s = sapply(samples_post, function(x) x$latent["prior_medUnknown_S1:1", 1])
+
+## Random effects (latent)
+call_int_L1 = paste0("IDIntercept_L1:", ids_valid1)
+call_slp_L1 = paste0("IDtimeL_L1:", ids_valid2)
+call_int_L2 = paste0("IDIntercept_L2:", ids_valid3)
+call_slp_L2 = paste0("IDtimeL_L2:", ids_valid4)
+
+int_L1_s = sapply(samples_post, function(x) x$latent[call_int_L1, 1])
+slp_L1_s = sapply(samples_post, function(x) x$latent[call_slp_L1, 1])
+int_L2_s = sapply(samples_post, function(x) x$latent[call_int_L2, 1])
+slp_L2_s = sapply(samples_post, function(x) x$latent[call_slp_L2, 1])
+
+
+dim(int_L1_s)
+
+# Result: A matrix with 1000 rows (samples) and length(timeS) columns.
+# Extracting vector parameters (resulting in matrices of 475 rows x 1000 columns)
+# Each column represents one complete posterior sample for all 475 patients
+
+frailty_s = sapply(samples_post, function(x) x$latent[paste0("IDIntercept_S1:", ids_valid1), 1])
+
+gamma_b01_s = sapply(samples_post, function(x) x$hyperpar["Beta for SRE_Intercept_L1_S1"])
+gamma_b11_s = sapply(samples_post, function(x) x$hyperpar["Beta for SRE_timeL_L1_S1"])
+gamma_b02_s = sapply(samples_post, function(x) x$hyperpar["Beta for SRE_Intercept_L2_S1"])
+gamma_b12_s = sapply(samples_post, function(x) x$hyperpar["Beta for SRE_timeL_L2_S1"])
+
+sre_int_L1_weighted = t(t(int_L1_s) * gamma_b01_s)
+sre_slp_L1_weighted = t(t(slp_L1_s) * gamma_b11_s)
+sre_int_L2_weighted = t(t(int_L2_s) * gamma_b02_s)
+sre_slp_L2_weighted = t(t(slp_L2_s) * gamma_b12_s)
+
+# Covariate matrix W
+W = as.matrix(cbind((cancer_patient$prior_med=="Prior")*1, (cancer_patient$prior_med=="Unknown")*1))
+psis = as.matrix(cbind(psi_pm_s,psi_unk_s))
+   
+# Matrix multiplication: W (475 x 2) %*% psi_mat (2 x 1000) 
+#W_eff = W %*% psi_mat
+W_eff = W %*% t(psis)
+
+inner_sum = frailty_s + W_eff + 
+  sre_int_L1_weighted + sre_slp_L1_weighted + 
+  sre_int_L2_weighted + sre_slp_L2_weighted
+
+ratio_s = mu_s / alpha_s
+
+inner_exp_scaled = t( t(exp(inner_sum)) * ratio_s )
+
+p_cures_t = exp(inner_exp_scaled)
+p_cures = t(p_cures_t)
+
+dim(p_cures) 
+
+head(p_cures)
+#p_est=colMeans(p_cures)
+p_est=apply(p_cures, MARGIN = 2, FUN = mean)
+p_pop_est=median(p_est)
+# p_pop_est
+
+# mean(p_est[(W[,1]==0) & (W[,2]==0)])
+# mean(p_est[W[,1]==1])
+# mean(p_est[W[,2]==1])
+
+p_quantiles=quantile(p_est, probs = c(0.025,0.975))
+
+kmfit=survfit(Surv(timeS, delta)~1, data=cancer_patient)
+plot(kmfit)
+abline(h=p_pop_est, col="blue",lwd=2)
+
+
+
+
+# ============================================================
+# Plotting the individual cures
+# ============================================================
+
+# prior med  
+idx_group1 = W[,1]==1
+color_group = "darkred"
+
+# no prior med  
+# idx_group1 = (W[,1]==0) & (W[,2]==0)
+# color_group = "steelblue"
+
+# unknown  
+# idx_group1 = (W[,2]==1)
+# color_group = "orange4"
+
+
 post_pest_group1 = p_est[idx_group1]
 ci_pest_group1 = t(apply(p_cures[,idx_group1], MARGIN=2, FUN = quantile, probs = c(0.025,0.975)))
   
@@ -280,25 +368,29 @@ df_group1 = data.frame(
 group_prob_cure = median(df_group1$Probability)
 group_prob_cure_ci = quantile(df_group1$Probability, probs=c(0.025,0.975))
 
+# label_text = paste0(
+#   "hat(p) == '", sprintf("%.3f", group_prob_cure), "'", 
+#   "~'(", sprintf("%.3f", group_prob_cure_ci[1]), "; ", sprintf("%.3f", group_prob_cure_ci[2]), ")'"
+# )
+
 label_text = paste0(
-  "hat(p) == '", sprintf("%.3f", group_prob_cure), "'", 
-  "~'(", sprintf("%.3f", group_prob_cure_ci[1]), "; ", sprintf("%.3f", group_prob_cure_ci[2]), ")'"
+  "hat(p) == '", sprintf("%.3f", group_prob_cure), "'"
 )
 
 # graph
 ggplot(df_group1, aes(x = Subject, y = Probability)) +
   
-  geom_errorbar(aes(ymin = Lower, ymax = Upper), color = "gray55", width = 0) +
-  geom_point(color = "black", size = 2.5) +
-  annotate("rect", xmin = -Inf, xmax = Inf, 
-           ymin = ci_pest_group1[1], ymax = ci_pest_group1[2], 
-           fill = color_group, alpha = 0.15) +
+  # geom_errorbar(aes(ymin = Lower, ymax = Upper), color = "gray55", width = 0) +
+  geom_point(color = "black", size = 3) +
+  # annotate("rect", xmin = -Inf, xmax = Inf, 
+  #          ymin = ci_pest_group1[1], ymax = ci_pest_group1[2], 
+  #          fill = color_group, alpha = 0.15) +
   
-  geom_hline(yintercept = group_prob_cure_ci[1], color = color_group, linetype = "dashed", linewidth = 0.9, alpha = 0.6) +
-  geom_hline(yintercept = group_prob_cure_ci[2], color = color_group, linetype = "dashed", linewidth = 0.9, alpha = 0.6) +
-  
-  # Horizontal line
-  geom_hline(yintercept = group_prob_cure, color = color_group, linewidth = 1.4) +
+  # geom_hline(yintercept = group_prob_cure_ci[1], color = color_group, linetype = "dashed", linewidth = 0.9, alpha = 0.6) +
+  # geom_hline(yintercept = group_prob_cure_ci[2], color = color_group, linetype = "dashed", linewidth = 0.9, alpha = 0.6) +
+  # 
+  # # Horizontal line
+  geom_hline(yintercept = group_prob_cure, color = color_group, linewidth = 2) +
   
   ylim(c(0,1)) +
   
@@ -308,12 +400,12 @@ ggplot(df_group1, aes(x = Subject, y = Probability)) +
     x = Inf, y = Inf, 
     label = label_text, 
     parse = TRUE, 
-    hjust = 1.05, vjust = 1.5, 
+    hjust = 1.25, vjust = 2, 
     color = color_group, 
-    size = 7 
+    size = 15
   ) +
   
-  theme_bw(base_size = 14) +
+  theme_bw(base_size = 18) +
   
   labs(
     y = "Probability of cure"
@@ -321,108 +413,28 @@ ggplot(df_group1, aes(x = Subject, y = Probability)) +
   
   theme(
     legend.position = "top",
-    legend.title = element_text(size = 22),
-    legend.text  = element_text(size = 22),
-    strip.text   = element_text(size = 22),
+    legend.title = element_text(size = 30),
+    legend.text  = element_text(size = 30),
+    strip.text   = element_text(size = 30),
     panel.grid.minor = element_blank(),
     
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)), 
-    axis.title.y = element_text(size = 22,  margin = margin(r = 15)), 
+    axis.title.x = element_text(size = 30, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 30,  margin = margin(r = 15)), 
     
-    axis.text.x = element_text(size = 20, color = "black"), 
-    axis.text.y = element_text(size = 20, color = "black"),
+    axis.text.x = element_text(size = 30, color = "black"), 
+    axis.text.y = element_text(size = 30, color = "black"),
     
     axis.ticks = element_line(linewidth = 1, color = "black")                   
-  )
 
-## [The distribution of survival probabilities over time and the risk reduction]
+      )
 
-seq_tc = seq(0, 40, length=200)
+# ============================================================
+# Compute the relative risk reduction for follow-up timeS
+# ============================================================
 
-# The %o% operator calculates the outer product, and exp() is vectorized
-hyper_samples = inla.hyperpar.sample(ns,result =joint_dgompertz, improve.marginals = T)
-hyper_alpha_samples = hyper_samples[,3]
-
-mean(hyper_alpha_samples)
-sd(hyper_alpha_samples)
-quantile(hyper_alpha_samples, probs = c(0.025, 0.975))
-
-summary(hyper_alpha_samples)
-
-#hyper_alpha_samples=alphas
-
-c_mat = 1-exp(hyper_alpha_samples %o% seq_tc)
-
-# Calculate statistics across the rows (the 100 alphas) for each column (the 200 time points)
-c_mean   = apply(c_mat, 2, mean)
-c_median = apply(c_mat, 2, median)
-c_lower  = apply(c_mat, 2, quantile, probs = 0.025) # 2.5% lower bound
-c_upper  = apply(c_mat, 2, quantile, probs = 0.975) # 97.5% upper bound
-
-# Combine everything into a neat data frame
-plot_data = data.frame(
-  Time   = seq_tc,
-  Mean   = c_mean,
-  Median = c_median,
-  Lower  = c_lower,
-  Upper  = c_upper
-)
-
-# Calculate your max observed survival time
-max_time = max(cancer_patient_final$TimeS)
-
-library(scales) # Load this to easily format percentages
-
-ggplot(plot_data, aes(x = Time)) +
-
-  geom_ribbon(aes(ymin = Lower, ymax = Upper), alpha = 0.3) +
-  
-  geom_line(aes(y = Mean, color = "Mean"), linewidth = 1) +
-  geom_line(aes(y = Median, color = "Median"), linewidth = 1) +
-  
-  geom_vline(xintercept = max_time, linetype = "dashed", color = "gray50", linewidth = 1) +
-  
-  scale_color_manual(values = c("Mean" = "black", "Median" = "darkviolet")) +
-  
-  scale_x_continuous(breaks = seq(0, 40, by = 5)) +
-
-  scale_y_continuous(breaks = seq(0, 1, by = 0.1), labels = scales::percent) +
-  
-  labs(
-    x = "Time (Years)",
-    y = "Risk reduction percentage (1-c)%",
-    color = NULL 
-  ) +
-  theme_bw(base_size = 14) +
-  
-  theme(
-    legend.position = c(0.12, 0.9),
-    legend.title = element_text(size = 22),
-    legend.background = element_rect(fill = NA, color = NA), 
-    legend.text  = element_text(size = 18),
-    strip.text   = element_text(size = 22),
-    panel.grid.minor = element_blank(),
-    
-    
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)), 
-    axis.title.y = element_text(size = 22,  margin = margin(r = 15)), 
-    
-    axis.text.x = element_text(size = 20, color = "black"), 
-    axis.text.y = element_text(size = 20, color = "black"),
-    
-    axis.ticks = element_line(linewidth = 1, color = "black") 
-  )
-
-
-## Compute the relative risk reduction for follow-up times
-seq_tc = c(0.5, 1, 3, 5, 7, 10, 15, 20, 30, 40, 50, 60)
+seq_tc = c(0.5, 1, 2, 3, seq(5, 35,5))
 minusc_mat = 1-exp(alpha_s %o% seq_tc)
 
-mean(minusc_mat[,1])
-sd(minusc_mat[,6])
-quantile(minusc_mat[,12], probs = c(0.025,0.5, 0.975))
-
-#alpha_s
 
 sum_df = data.frame(
   Years  = seq_tc,
@@ -432,22 +444,24 @@ sum_df = data.frame(
   Upper  = apply(minusc_mat, 2, quantile, probs = 0.975)
 )
 
-
+# ============================================================
+# Plotting the relative risk reduction for follow-up timeS
+# ============================================================
 
 ggplot(sum_df, aes(x = Years)) +
-  
-  geom_errorbar(
-    aes(ymin = Lower, ymax = Upper),
-    width = 0,
-    color = "grey50",
-    linewidth = 1
-  ) +
+
+  # geom_errorbar(
+  #   aes(ymin = Lower, ymax = Upper),
+  #   width = 0,
+  #   color = "grey50",
+  #   linewidth = 1
+  # ) +
   
   geom_line(
     aes(y = Median),
     color = "steelblue",
     alpha=0.5,
-    linewidth = 1.2,
+    linewidth = 1.5,
     linetype = "solid"
   ) +
   
@@ -455,14 +469,14 @@ ggplot(sum_df, aes(x = Years)) +
   geom_point(
     aes(y = Median, shape = "Median"),
     color = "steelblue",
-    size = 4.5
+    size = 5
   ) +
   
   geom_vline(
-    xintercept = max(cancer_patient_final$TimeS),
+    xintercept = max(cancer_patient$timeS),
     linetype = "dashed",
     color = "black",
-    linewidth = 1.2
+    linewidth = 1.5
   ) +
   
   scale_shape_manual(
@@ -478,31 +492,35 @@ ggplot(sum_df, aes(x = Years)) +
   
   labs(
     x = "Time (Years)",
-    y = "Risk reduction 100(1-c)%",
+    y = "Risk reduction 100(1-r)%",
     shape = NULL
   )  +
-  theme_bw(base_size = 14) +
+  theme_bw(base_size = 18) +
   
 
   theme(
     legend.position = c(0.85, 0.1),
-    legend.title = element_text(size = 22),
+    legend.title = element_text(size = 30),
     legend.background = element_rect(fill = NA, color = NA), 
-    legend.text  = element_text(size = 20),
-    strip.text   = element_text(size = 22),
+    legend.text  = element_text(size = 30),
+    strip.text   = element_text(size = 30),
     panel.grid.minor = element_blank(),
     
+    axis.title.x = element_text(size =32, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 32,  margin = margin(r = 15)), 
     
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)), 
-    axis.title.y = element_text(size = 22,  margin = margin(r = 15)), 
+    axis.text.x = element_text(size = 30, color = "black"), 
+    axis.text.y = element_text(size = 30, color = "black"),
     
-    axis.text.x = element_text(size = 20, color = "black"), 
-    axis.text.y = element_text(size = 20, color = "black"),
-    
-    axis.ticks = element_line(linewidth = 1, color = "black") 
+    axis.ticks = element_line(linewidth = 1.1, color = "black") 
   )
 
+
 arrays_survtc = array(NA,dim=c(ns, nrow(W), length(seq_tc)))
+
+# ============================================================
+# Defective survival function
+# ============================================================
 
 for(s in 1:ns){
   for(i in 1:nrow(W)){
@@ -512,42 +530,42 @@ for(s in 1:ns){
   }
 }
 
-
 dim(arrays_survtc)
 
-mean(apply(arrays_survtc[,,1], 2, mean))
-quantile(apply(arrays_survtc[,,1], 2, mean), probs = c(0.025, 0.975))
 
-mean(apply(arrays_survtc[,,5], 2, mean))
-quantile(apply(arrays_survtc[,,5], 2, mean), probs = c(0.025, 0.975))
-
-boxplot(apply(arrays_survtc[,,5], 2, mean))
-
-
-lista_medias = lapply(1:length(seq_tc), function(j) {
+survs_avg = lapply(1:length(seq_tc), function(j) {
   apply(arrays_survtc[,,j], 2, mean)
 })
 
 
-names(lista_medias) = 1:length(seq_tc)
+names(survs_avg) = 1:length(seq_tc)
 
-df_box = stack(lista_medias)
+df_box = stack(survs_avg)
 
-colnames(df_box) = c("Media", "Grupo")
+colnames(df_box) = c("Mean", "Group")
 
-df_box$Grupo = factor(df_box$Grupo, levels = 1:length(seq_tc))
+df_box$Group = factor(df_box$Group, levels = 1:length(seq_tc))
 
 my_blues = colorRampPalette(c("#E0F3F8", "#1E88F9"))(length(seq_tc))
 
-ggplot(df_box, aes(x = Grupo, y = Media, fill = Grupo)) +
+# ============================================================
+# Boxplots of probability of cure over clinical timepoints
+# ============================================================
+
+ggplot(df_box, aes(x = Group, y = Mean, fill = Group)) +
+  
   geom_boxplot(show.legend = FALSE) +
   labs(
     x = "Time (Years)",
     y = "Survival probability") +
+  
   scale_x_discrete(
     labels = seq_tc
   ) +
-  geom_hline(yintercept = p_pop_est, linetype = "dashed", color = "darkred", linewidth = 1.2) +
+  
+  geom_hline(yintercept = p_pop_est,
+             linetype = "dashed",
+             color = "darkred", linewidth = 1.2) +
   
   annotate(
     "text", 
@@ -555,58 +573,63 @@ ggplot(df_box, aes(x = Grupo, y = Media, fill = Grupo)) +
     y = Inf,              
     label = paste0("hat(p) == ", sprintf("%.3f", p_pop_est)), 
     vjust = 2,            
-    hjust = 0.7,           
+    hjust = 1.2,           
     color = "darkred",                
     fontface = "bold",
-    size = 8,
+    size = 12,
     parse = TRUE          
   ) +
-  theme_bw(base_size = 14) +
+  theme_bw(base_size = 22) +
   
 
   theme(
     legend.position = c(0.12, 0.5),
-    legend.title = element_text(size = 22),
+    legend.title = element_text(size = 30),
     legend.background = element_rect(fill = NA, color = NA), 
-    legend.text  = element_text(size = 20),
-    strip.text   = element_text(size = 22),
+    legend.text  = element_text(size = 30),
+    strip.text   = element_text(size = 30),
     panel.grid.minor = element_blank(),
     
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)), 
-    axis.title.y = element_text(size = 22,  margin = margin(r = 15)), 
+    axis.title.x = element_text(size =30, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 30,  margin = margin(r = 15)), 
     
-    axis.text.x = element_text(size = 20, color = "black"), 
-    axis.text.y = element_text(size = 20, color = "black"),
+    axis.text.x = element_text(size = 30, color = "black"), 
+    axis.text.y = element_text(size = 30, color = "black"),
     
-    axis.ticks = element_line(linewidth = 1, color = "black") 
+    axis.ticks = element_line(linewidth = 1.1, color = "black") 
   ) +
   scale_fill_manual(values = my_blues)
 
+# ============================================================
+# Showing examples of Corollary 1
+# ============================================================
 
-## Showing examples of Collolary 1
-p_est[W[,1]==0] 
-p_est[W[,1]==1]
+# individuals censored (possible cure)
+#p_est[which((cancer_patient$delta == 0) & (cancer_patient$prior_med == "No_Prior"))]
+# p_est[which((cancer_patient$delta == 0) & (cancer_patient$prior_med == "Prior"))]
 
-length(p_est[W[,1]==0]); length(p_est[W[,1]==1])
-which(p_est[W[,1]==0] > 0.2) 
-#p_est[525]
+#p_est[W[,1]==1]
 
 
-## viasulaizing the longitudinal biomarkers
-id_chosen= 305 
-cancer_patient_final2[id_chosen,] %>% select(TimeS, Delta, PRIOR_MED_TO_MSK)
+
+## visualizing the longitudinal biomarkers
+# id_chosen= 356 # (prior)
+id_chosen=219 # (no prior)
+
+cancer_patient[id_chosen,] %>% dplyr::select(timeS, delta, prior_med)
 
 p_est[id_chosen]
-id_pchosen = unique(cancer_patient_final2$id_p)[id_chosen]
-dadoslong1_idp = cea_long2[cea_long2$id_p == id_pchosen, ]
-dadoslong2_idp = ca153_long2[ca153_long2$id_p == id_pchosen,]
 
-plot(dadoslong2_idp$timej, dadoslong2_idp$log_CEA)
-plot(dadoslong2_idp$timej, dadoslong2_idp$log_CA153)
+id_pchosen = unique(cancer_patient$id_p)[id_chosen]
+dadoslong1_idp = cea_long[cea_long$id_p == id_pchosen, ]
+dadoslong2_idp = ca153_long[ca153_long$id_p == id_pchosen,]
 
-last_time_idp = as.numeric(cancer_patient_final2[id_chosen,] %>% select(TimeS))
+plot(dadoslong2_idp$timeL, dadoslong2_idp$log_cea)
+plot(dadoslong2_idp$timeL, dadoslong2_idp$log_ca153)
 
-time_eval = seq(0,60, 0.01)
+last_time_idp = as.numeric(cancer_patient[id_chosen,] %>% dplyr::select(timeS))
+
+time_eval = seq(0,35, 0.1)
 
 idp_survtc = matrix(NA,nrow=ns,ncol=length(time_eval))
 
@@ -649,7 +672,7 @@ ggplot(df1, aes(x = time_eval, y = surv_mean_idp)) +
     parse = TRUE, 
     hjust = 1.2, vjust = 1.5,
     color = "darkred", 
-    size = 8
+    size = 10
   ) +
   geom_vline(
     xintercept = last_time_idp, 
@@ -658,42 +681,60 @@ ggplot(df1, aes(x = time_eval, y = surv_mean_idp)) +
     linetype = "dashed",
     alpha = 0.6
   ) +
-  scale_x_continuous(
-    breaks = function(x) {
-      b = unique(c(pretty(x), last_time_idp))
-      b = b[!(b %in% c(0,1))] 
-      sort(b)
-    },
-    labels = function(b) {
-      ifelse(
-        b == last_time_idp, 
-        sprintf("%.2f", b), 
-        as.character(b)     
-      )
-    }
-  ) +
+  
+  # scale_x_continuous(breaks = c(0,round(last_time_idp,1), seq(5,35,5)) ,
+  #                    labels =c(0,round(last_time_idp,1), seq(5,35,5))) +
+  
+  scale_x_continuous(breaks = c(0,round(last_time_idp,1), seq(10,35,5)) ,
+                      labels =c(0,round(last_time_idp,1), seq(10,35,5))) +
+  # scale_x_continuous(
+  #   breaks = function(x) {
+  #     b <- unique(c(
+  #       seq(
+  #         from = ceiling(min(x) / 5) * 5,
+  #         to = floor(max(x) / 5) * 5,
+  #         by = 5
+  #       ),
+  #       last_time_idp
+  #     ))
+  #     sort(b[b != 5])
+  #   },
+  #   labels = function(b) {
+  #     ifelse(
+  #       b == last_time_idp,
+  #       sprintf("%.1f", b),
+  #       as.character(b)
+  #     )
+  #   }
+  # ) +
   labs(
     x = "Time (Years)", 
     y = bquote(S[.(id_chosen)]~"(Time)")
   ) + 
-  theme_bw(base_size = 14) +
+  theme_bw(base_size = 16) +
   theme(
     legend.position = "top",
-    legend.title = element_text(size = 22),
-    legend.text  = element_text(size = 22),
-    strip.text   = element_text(size = 22),
+    legend.title = element_text(size = 32),
+    legend.background = element_rect(fill = NA, color = NA), 
+    legend.text  = element_text(size = 32),
+    strip.text   = element_text(size = 32),
     panel.grid.minor = element_blank(),
     
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)), 
-    axis.title.y = element_text(size = 22,  margin = margin(r = 15)), 
+    axis.title.x = element_text(size =32, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 32,  margin = margin(r = 15)), 
     
-    axis.text.x = element_text(size = 20, color = "black"), 
-    axis.text.y = element_text(size = 20, color = "black"),
+    axis.text.x = element_text(size = 26, color = "black"), 
+    axis.text.y = element_text(size = 26, color = "black"),
     
-    axis.ticks = element_line(linewidth = 1, color = "black")
+    axis.ticks = element_line(linewidth = 1.1, color = "black") 
   )
 
-## survival function based on corollary 2
+
+# ============================================================
+# Showing examples of Corollary 2
+# ============================================================
+
+
 c_eval = seq(1,0, length=200)
 idp_survtc2 = matrix(NA,nrow=ns,ncol=length(c_eval))
 for(s in 1:ns){
@@ -714,88 +755,6 @@ for(s in 1:length(alpha_s)){
 }
 
 
-mean_val = mean(1 - c_lastime_idp)
-
-ci_lower = quantile(1 - c_lastime_idp, probs = 0.0275) 
-ci_upper = quantile(1 - c_lastime_idp, probs = 0.975)
-
-
-df2 = data.frame(
-  time_eval = 1 - c_eval,
-  surv_mean_idp = surv_mean_idp2
-)
-
-p_lab = sprintf("%.3f", as.numeric(p_est[id_chosen]))
-
-
-ggplot(df2, aes(x = time_eval, y = surv_mean_idp)) +
-  geom_line(linewidth = 1.5) +
-  geom_hline(
-    yintercept = p_est[id_chosen],
-    color = "darkred",
-    linewidth = 1.2
-  ) +
-  ylim(0, 1) +
-  scale_x_continuous(breaks = seq(0, 1, by = 0.10), labels = scales::percent) +
-  
-  annotate(
-    "text",
-    x = Inf, y = Inf,
-    label = "- - (1-c)%",
-    hjust = 1.12, vjust = 5.2, 
-    color = "grey60",
-    size = 8
-  ) +
-  
-  annotate(
-    "text",
-    x = Inf, y = Inf,
-    label = paste0("hat(p)[147] == \"", p_lab, "\""),
-    parse = TRUE,
-    hjust = 1.2, vjust = 2, 
-    color = "darkred",
-    size = 8
-  ) +
-
-  annotate(
-    "rect",
-    xmin = ci_lower, 
-    xmax = ci_upper,
-    ymin = -Inf, 
-    ymax = Inf,
-    fill = "grey10", 
-    alpha = 0.2  
-  ) +
-  
-  geom_vline(
-    xintercept = mean_val, 
-    color = "black", 
-    linewidth = 1.2, 
-    linetype = "dashed",
-    alpha = 0.6
-  ) +
-  
-  labs(
-    x = "Risk reduction percentage (1-c)%",
-    y = expression(S[147]==p[147]^(1-c))
-  ) +
-  theme_bw(base_size = 14) +
-  theme(
-    legend.position = "top",
-    legend.title = element_text(size = 22),
-    legend.text  = element_text(size = 22),
-    strip.text   = element_text(size = 22),
-    panel.grid.minor = element_blank(),
-    
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)),
-    axis.title.y = element_text(size = 22, margin = margin(r = 15)),
-    
-    axis.text.x = element_text(size = 20, color = "black"),
-    axis.text.y = element_text(size = 20, color = "black"),
-    
-    axis.ticks = element_line(linewidth = 1, color = "black")
-  )
-
 
 mean_val = mean(1 - c_lastime_idp)
 ci_lower = quantile(1 - c_lastime_idp, probs = 0.0275) 
@@ -814,7 +773,8 @@ p_lab = sprintf("%.3f", as.numeric(p_est[id_chosen]))
 
 my_y_breaks = round(sort(unique(c(seq(0, 1, by = 0.25), y_mean, y_lower, y_upper))), 3)
 
-my_y_breaks = my_y_breaks[my_y_breaks != 0.75]
+my_y_breaks = my_y_breaks[my_y_breaks != 0.5]
+
 
 ggplot(df2, aes(x = time_eval, y = surv_mean_idp)) +
   annotate(
@@ -825,7 +785,7 @@ ggplot(df2, aes(x = time_eval, y = surv_mean_idp)) +
   ) +
   
   geom_line(linewidth = 1.5) +
-  geom_hline(yintercept = p_est[id_chosen], color = "darkred", linewidth = 1.2) +
+  geom_hline(yintercept = p_est[id_chosen], color = "darkred", linewidth = 1.5) +
   
   geom_segment(aes(x = 0, xend = mean_val, y = y_mean, yend = y_mean), 
                color = "black", linetype = "dashed", linewidth = 1.2, alpha = 0.6) +
@@ -850,36 +810,37 @@ ggplot(df2, aes(x = time_eval, y = surv_mean_idp)) +
   annotate(
     "text", x = Inf, y = Inf, 
     label = paste0("hat(p)[", id_chosen, "] == \"", p_lab, "\""), 
-    parse = TRUE, hjust = 1.16, vjust = 3, color = "darkred", size = 8
+    parse = TRUE, hjust = 1.16, vjust = 3, color = "darkred", size = 9
   ) +
   
   annotate(
     "text", x = Inf, y = Inf, 
     label = sprintf("%.3f (%.3f; %.3f)", 100*mean_val, 100*ci_lower, 100*ci_upper), 
-    parse = FALSE, hjust = 1.08, vjust = 2.7, 
+    parse = FALSE, hjust = 1.04, vjust = 2.7, 
     color = "grey40", 
-    size = 8
+    size = 9
   ) +
   
   labs(
-    x = "Risk reduction percentage 100(1-c)%",
-    y = bquote(S[.(id_chosen)] == p[.(id_chosen)]^(1-c)) 
+    x = "Risk reduction percentage 100(1-r)%",
+    y = bquote(S[.(id_chosen)] == p[.(id_chosen)]^(1-r)) 
   ) +
-  theme_bw(base_size = 14) +
+  theme_bw(base_size = 22) +
   theme(
     legend.position = "top",
-    legend.title = element_text(size = 22),
-    legend.text  = element_text(size = 22),
-    strip.text   = element_text(size = 22),
+    legend.title = element_text(size = 30),
+    legend.background = element_rect(fill = NA, color = NA), 
+    legend.text  = element_text(size = 30),
+    strip.text   = element_text(size = 30),
     panel.grid.minor = element_blank(),
     
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)),
-    axis.title.y = element_text(size = 22, margin = margin(r = 15)),
+    axis.title.x = element_text(size = 30, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 30,  margin = margin(r = 15)), 
     
-    axis.text.x = element_text(size = 20, color = "black"),
-    axis.text.y = element_text(size = 20, color = "black"),
+    axis.text.x = element_text(size = 26, color = "black"), 
+    axis.text.y = element_text(size = 26, color = "black"),
     
-    axis.ticks = element_line(linewidth = 1, color = "black")
+    axis.ticks = element_line(linewidth = 1.1, color = "black") 
   )
 
 
@@ -887,10 +848,10 @@ ggplot(df2, aes(x = time_eval, y = surv_mean_idp)) +
 ## Longitudinal plots
 ################
 
-# ids_valid1 = 1:nrow(cancer_patient_final2)
-# ids_valid2 = (nrow(cancer_patient_final2)+1):(2*nrow(cancer_patient_final2))
-# ids_valid3 = (2*nrow(cancer_patient_final2)+1):(3*nrow(cancer_patient_final2))
-# ids_valid4 = (3*nrow(cancer_patient_final2)+1):(4*nrow(cancer_patient_final2))
+# ids_valid1 = 1:nrow(cancer_patient)
+# ids_valid2 = (nrow(cancer_patient)+1):(2*nrow(cancer_patient))
+# ids_valid3 = (2*nrow(cancer_patient)+1):(3*nrow(cancer_patient))
+# ids_valid4 = (3*nrow(cancer_patient)+1):(4*nrow(cancer_patient))
 
 min(ids_valid1);max(ids_valid1)
 
@@ -900,9 +861,9 @@ min(ids_valid1);max(ids_valid1)
 ## INLA make copies of the object
 ## taking the 
 call_int_L1 = paste0("IDIntercept_L1:", ids_valid1)
-call_slp_L1 = paste0("IDtimej_L1:", ids_valid2)
+call_slp_L1 = paste0("IDtimeL_L1:", ids_valid2)
 call_int_L2 = paste0("IDIntercept_L2:", ids_valid3)
-call_slp_L2 = paste0("IDtimej_L2:", ids_valid4)
+call_slp_L2 = paste0("IDtimeL_L2:", ids_valid4)
 
 int_L1_s = sapply(samples_post, function(x) x$latent[call_int_L1, 1])
 slp_L1_s = sapply(samples_post, function(x) x$latent[call_slp_L1, 1])
@@ -912,12 +873,12 @@ slp_L2_s = sapply(samples_post, function(x) x$latent[call_slp_L2, 1])
 dim(int_L1_s)
 
 beta01_s = sapply(samples_post, function(x) x$latent["Intercept_L1:1",1])
-beta11_s = sapply(samples_post, function(x) x$latent["timej_L1:1",1])
+beta11_s = sapply(samples_post, function(x) x$latent["timeL_L1:1",1])
 beta21_s = sapply(samples_post, function(x) x$latent["cat_age_risk_L1:1",1])
 
 beta02_s = sapply(samples_post, function(x) x$latent["Intercept_L2:1",1])
-beta12_s = sapply(samples_post, function(x) x$latent["timej_L2:1",1])
-beta22_s = sapply(samples_post, function(x) x$latent["HR_L2:1",1])
+beta12_s = sapply(samples_post, function(x) x$latent["timeL_L2:1",1])
+beta22_s = sapply(samples_post, function(x) x$latent["cat_age_risk_L2:1",1])
 
 
 ## L1 (CEA)
@@ -945,21 +906,20 @@ beta22_s = sapply(samples_post, function(x) x$latent["HR_L2:1",1])
 # quantile(sd_slp2_amostra, c(0.025, 0.5, 0.975))
 
 
-id_chosen = 620 #(prior medication)#305 #(no prior medication) 
-id_pchosen = unique(cancer_patient_final2$id_p)[id_chosen]
+id_pchosen = unique(cancer_patient$id_p)[id_chosen]
 
-dadoslong1_idp = cea_long2[cea_long2$id_p == id_pchosen, ]
-dadoslong2_idp = ca153_long2[ca153_long2$id_p == id_pchosen, ]
+dadoslong1_idp = cea_long[cea_long$id_p == id_pchosen, ]
+dadoslong2_idp = ca153_long[ca153_long$id_p == id_pchosen, ]
 
-# Correção 1 e 2: Extrair como vetor e pegar apenas o 1º valor (assumindo que a idade/risco é fixa por paciente)
 X11 = dadoslong1_idp %>% pull(cat_age_risk) %>% .[1]
 X12 = dadoslong2_idp %>% pull(HR) %>% .[1]
 
-# max(cancer_patient_final$TimeS)
-timej_seq = seq(0, 10, length = 100)
+# max(cancer_patient$timeS)
+# timeL_seq = seq(0, 5, length = 100) # prior
+timeL_seq = seq(0, 10, length = 100) # no prior
 
 ## Longitudinal 1
-m_cea = sapply(timej_seq, function(t) {
+m_cea = sapply(timeL_seq, function(t) {
   (beta01_s + int_L1_s[id_chosen, ]) + 
     (beta11_s + slp_L1_s[id_chosen, ]) * t + 
     (beta21_s * as.numeric(X11)) 
@@ -973,12 +933,12 @@ cilower_id1 = apply(m_cea, MARGIN=2, FUN = quantile, probs = 0.025)
 ciupper_id1 = apply(m_cea, MARGIN=2, FUN = quantile, probs = 0.975)
 
 ## making graphs
-last_time_idp = as.numeric(cancer_patient_final2[id_chosen,] %>% select(TimeS))
+last_time_idp = as.numeric(cancer_patient[id_chosen,] %>% dplyr::select(timeS))
 last_time_idp = round(last_time_idp,2)
 
 
 pred_data = data.frame(
-  timej_seq = timej_seq,
+  timeL_seq = timeL_seq,
   mean_id1 = mean_id1,
   cilower_id1 = cilower_id1,
   ciupper_id1 = ciupper_id1
@@ -988,18 +948,18 @@ pred_data = data.frame(
 # meus_breaks = c(3, 4, last_time_idp, 6, 7, 8, 9, 10)
 # meus_labels = c("3", "4",last_time_idp, "6", "7", "8", "9","10")
 
-meus_breaks = c(0, 0.5, 1, last_time_idp,2, 3, 4, 5)
-meus_labels = c("0","0.5", "1", last_time_idp, "2", "3", "4", "5")
+# meus_breaks = c(0, 0.5, 1, last_time_idp,2, 3, 4, 5)
+# meus_labels = c("0","0.5", "1", last_time_idp, "2", "3", "4", "5")
 
 
-ggplot(data = dadoslong1_idp, aes(x = timej, y = log_CEA)) +
+ggplot(data = dadoslong1_idp, aes(x = timeL, y = log_cea)) +
 
-  geom_point(size=3) +
+  geom_point(size=4) +
   
   geom_ribbon(
     data = pred_data,
     aes(
-      x = timej_seq,
+      x = timeL_seq,
       ymin = cilower_id1,
       ymax = ciupper_id1
     ),
@@ -1010,53 +970,56 @@ ggplot(data = dadoslong1_idp, aes(x = timej, y = log_CEA)) +
   
   geom_line(
     data = pred_data,
-    aes(x = timej_seq, y = mean_id1),
+    aes(x = timeL_seq, y = mean_id1),
     inherit.aes = FALSE,
     color = "steelblue",
-    linewidth = 1.2
+    linewidth = 1.5
   ) +
   
-  coord_cartesian( ylim = c(0, 1)) +
+  # coord_cartesian( ylim = c(0, 1)) +
   
   geom_vline(
     xintercept = last_time_idp,
     linetype = "dashed",
     color = "grey50",
-    linewidth = 1.2
+    linewidth = 1.5
   ) +
   
-  scale_x_continuous(
-    limits = c(0,5),
-    breaks = meus_breaks,
-    labels = meus_labels
-  )  +
+  # scale_x_continuous(
+  #   # limits = c(0,5),
+  #   breaks = meus_breaks,
+  #   labels = meus_labels
+  # )  +
+  
+  
 
   labs(
     x = "Time (Years)", 
     y = bquote("Log CEA"[.(id_chosen)]) 
   ) +
   
-  theme_bw(base_size = 14) +
+  theme_bw(base_size = 22) +
   
   theme(
     legend.position = "top",
-    legend.title = element_text(size = 22),
-    legend.text  = element_text(size = 22),
-    strip.text   = element_text(size = 22),
+    legend.title = element_text(size = 30),
+    legend.background = element_rect(fill = NA, color = NA), 
+    legend.text  = element_text(size = 30),
+    strip.text   = element_text(size = 30),
     panel.grid.minor = element_blank(),
     
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)),
-    axis.title.y = element_text(size = 22, margin = margin(r = 15)),
+    axis.title.x = element_text(size = 30, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 30,  margin = margin(r = 15)), 
     
-    axis.text.x = element_text(size = 20, color = "black"),
-    axis.text.y = element_text(size = 20, color = "black"),
+    axis.text.x = element_text(size = 26, color = "black"), 
+    axis.text.y = element_text(size = 26, color = "black"),
     
-    axis.ticks = element_line(linewidth = 1, color = "black")
+    axis.ticks = element_line(linewidth = 1.1, color = "black") 
   )
 
 
 ## Longitudinal 2
-m_ca153 = sapply(timej_seq, function(t) {
+m_ca153 = sapply(timeL_seq, function(t) {
   (beta02_s + int_L2_s[id_chosen, ]) + 
     (beta12_s + slp_L2_s[id_chosen, ]) * t + 
     (beta22_s * as.numeric(X12)) 
@@ -1070,29 +1033,23 @@ cilower_id2 = apply(m_ca153, MARGIN=2, FUN = quantile, probs = 0.025)
 ciupper_id2 = apply(m_ca153, MARGIN=2, FUN = quantile, probs = 0.975)
 
 
-## making graphs
-plot(dadoslong2_idp$timej, dadoslong2_idp$log_CA153, xlim = c(0,10))
-lines(timej_seq, mean_id2, col = "steelblue")
-lines(timej_seq, cilower_id2, col = "steelblue")
-lines(timej_seq, ciupper_id2, col = "steelblue")
-
 
 pred_data2 = data.frame(
-  timej_seq = timej_seq,
+  timeL_seq = timeL_seq,
   mean_id2 = mean_id2,
   cilower_id2 = cilower_id2,
   ciupper_id2 = ciupper_id2
 )
 
 
-ggplot(data = dadoslong2_idp, aes(x = timej, y = log_CA153)) +
+ggplot(data = dadoslong2_idp, aes(x = timeL, y = log_ca153)) +
   
-  geom_point(size=3) +
+  geom_point(size=4) +
   
   geom_ribbon(
     data = pred_data2,
     aes(
-      x = timej_seq,
+      x = timeL_seq,
       ymin = cilower_id2,
       ymax = ciupper_id2
     ),
@@ -1103,25 +1060,25 @@ ggplot(data = dadoslong2_idp, aes(x = timej, y = log_CA153)) +
   
   geom_line(
     data = pred_data2,
-    aes(x = timej_seq, y = mean_id2),
+    aes(x = timeL_seq, y = mean_id2),
     inherit.aes = FALSE,
     color = "steelblue",
-    linewidth = 1.2
+    linewidth = 1.5
   ) +
   
-  scale_x_continuous(
-    limits = c(0,5),
-    breaks = meus_breaks,
-    labels = meus_labels
-  )  +
+  # scale_x_continuous(
+  #   limits = c(0,20),
+  #   breaks = meus_breaks,
+  #   labels = meus_labels
+  # )  +
   
-  theme_bw(base_size = 14) +
+  theme_bw(base_size = 22) +
   
   geom_vline(
     xintercept = last_time_idp,
     linetype = "dashed",
     color = "grey50",
-    linewidth = 1.2
+    linewidth = 1.5
   ) +
   
   labs(
@@ -1131,20 +1088,19 @@ ggplot(data = dadoslong2_idp, aes(x = timej, y = log_CA153)) +
   
   theme(
     legend.position = "top",
-    legend.title = element_text(size = 22),
-    legend.text  = element_text(size = 22),
-    strip.text   = element_text(size = 22),
+    legend.title = element_text(size = 30),
+    legend.background = element_rect(fill = NA, color = NA), 
+    legend.text  = element_text(size = 30),
+    strip.text   = element_text(size = 30),
     panel.grid.minor = element_blank(),
     
-    axis.title.x = element_text(size = 22, margin = margin(t = 15)),
-    axis.title.y = element_text(size = 22, margin = margin(r = 15)),
+    axis.title.x = element_text(size = 30, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 30,  margin = margin(r = 15)), 
     
-    axis.text.x = element_text(size = 20, color = "black"),
-    axis.text.y = element_text(size = 20, color = "black"),
+    axis.text.x = element_text(size = 26, color = "black"), 
+    axis.text.y = element_text(size = 26, color = "black"),
     
-    axis.ticks = element_line(linewidth = 1, color = "black")
+    axis.ticks = element_line(linewidth = 1.1, color = "black") 
   )
-
-
 
 

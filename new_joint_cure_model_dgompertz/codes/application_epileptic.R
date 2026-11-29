@@ -237,7 +237,7 @@ form_depress = depress ~ time + trt + (1+time|id)
 
 head(epileptic.l)
 
-set.seed(123)
+
 
 set.seed(123)
 joint_dgompertz = joint(formSurv = formsurv,
@@ -259,17 +259,33 @@ joint_dgompertz5 = joint(formSurv = formsurv,
                         timeVar="time", assoc=c("SRE_ind","SRE_ind"),
                         corLong=T,run=T, control=ctrl2)
 
+joint.compare(joint_dgompertz, joint_dgompertz5)
 
 
-summary(joint_dgompertz)
-summary(joint_dgompertz5)
+joint_dgompertz$waic$waic
+joint_dgompertz5$waic$waic
 
 
-round(joint_dgompertz$summary.hyperpar, 3)
-round(joint_dgompertz$summary.fixed, 3)
+sum_joint_dgompertz = summary(joint_dgompertz, sdcor = TRUE)
 
-round(joint_dgompertz5$summary.hyperpar, 3)
-round(joint_dgompert5$summary.fixed, 3)
+round(sum_joint_dgompertz$SurvEff[[1]],3)
+round(joint_dgompertz$summary.fixed,3)
+
+round(sum_joint_dgompertz$AssocLS,3)
+round(sum_joint_dgompertz$FixedEff[[1]],3)
+round(sum_joint_dgompertz$FixedEff[[2]],3)
+round(sum_joint_dgompertz$ReffList[[1]],3)
+
+
+
+
+sum_joint_dgompertz5 = summary(joint_dgompertz5, sdcor = TRUE)
+
+round(sum_joint_dgompertz5$SurvEff[[1]],3)
+round(sum_joint_dgompertz5$AssocLS,3)
+round(sum_joint_dgompertz5$FixedEff[[1]],3)
+round(sum_joint_dgompertz5$FixedEff[[2]],3)
+round(sum_joint_dgompertz5$ReffList[[1]],3)
 
 
 INLA::inla.priors.used(joint_dgompertz5)
@@ -280,11 +296,6 @@ joint_dgompertz5$waic$waic
 joint_dgompertz$dic$dic
 joint_dgompertz5$dic$dic
 
-
-
-
-# hist(joint_dgompertz$cpo$pit)
-# hist(joint_dgompertz5$cpo$pit)
 
 round(joint_dgompertz5$summary.hyperpar, 3)
 round(joint_dgompertz5$summary.fixed, 3)
@@ -433,11 +444,15 @@ p_cures1 = t(p_cures_t1)
 
 #p_est=colMeans(p_cures)
 p_est1=apply(p_cures1, MARGIN = 2, FUN = mean)
-p_pop_est1=median(p_est1)
+p_pop_est1=mean(p_est1)
 p_quantiles1=quantile(p_est1, probs = c(0.025,0.975))
 
 p_est_LTG1=mean(apply(p_cures1[,W==1], MARGIN = 2, FUN = mean))
 p_est_CBZ1=mean(apply(p_cures1[,W==0], MARGIN = 2, FUN = mean))
+
+
+quantile(apply(p_cures1[,W==1], MARGIN = 2, FUN = mean), probs = c(0.025, 0.975))
+quantile(apply(p_cures1[,W==0], MARGIN = 2, FUN = mean), probs = c(0.025, 0.975))
 
 
 
@@ -667,7 +682,7 @@ ggplot(df_group1, aes(x = Subject, y = Probability)) +
 ## Ploting the dgompertz and gompertz -----------------
 
 ctrl3 = list(
-  int.strategy = "eb", ## "eb" for velocity and ccd to generate posterior samples
+  int.strategy = "ccd", ## "eb" for velocity and ccd to generate posterior samples
   cfg = TRUE,
   cmin = 0,
   
@@ -911,7 +926,7 @@ ctrl2 = list(
 
 
 ctrl3 = list(
-  int.strategy = "eb", ## "eb" for velocity and ccd to generate posterior samples
+  int.strategy = "ccd", ## "eb" for velocity and ccd to generate posterior samples
   cfg = TRUE,
   cmin = 0, priorFixed = list(mean = 0, prec = 0.01,
                     mean.intercept = 0, prec.intercept = 0.01),
@@ -926,7 +941,7 @@ ctrl3 = list(
 )
 
 ctrl4 = list(
-  int.strategy = "eb", ## "eb" for velocity and ccd to generate posterior samples
+  int.strategy = "ccd", ## "eb" for velocity and ccd to generate posterior samples
   cfg = TRUE,
   cmin = 0, priorFixed = list(mean = 0, prec = 0.01,
                               mean.intercept = 0, prec.intercept = 0.01),
@@ -975,15 +990,26 @@ summary(joint_dgompertz13)
 summary(joint_dgompertz14)
 
 
-joint_dgompertz$summary.hyperpar[1,]
-joint_dgompertz13$summary.hyperpar[1,]
-joint_dgompertz14$summary.hyperpar[1,]
+sum_joint_dgompertz13 = summary(joint_dgompertz13, sdcor = TRUE)
+
+round(sum_joint_dgompertz13$SurvEff[[1]],3)
+round(joint_dgompertz13$summary.fixed,3)
+
+round(sum_joint_dgompertz13$AssocLS,3)
+round(sum_joint_dgompertz13$FixedEff[[1]],3)
+round(sum_joint_dgompertz13$FixedEff[[2]],3)
+round(sum_joint_dgompertz13$ReffList[[1]],3)
 
 
-joint_dgompertz$summary.hyperpar
-joint_dgompertz13$summary.hyperpar
-joint_dgompertz14$summary.hyperpar
 
+sum_joint_dgompertz14 = summary(joint_dgompertz14, sdcor = TRUE)
+
+round(sum_joint_dgompertz14$SurvEff[[1]],3)
+round(joint_dgompertz14$summary.fixed,3)
+
+round(sum_joint_dgompertz14$FixedEff[[1]],3)
+round(sum_joint_dgompertz14$FixedEff[[2]],3)
+round(sum_joint_dgompertz14$ReffList[[1]],3)
 
 
 

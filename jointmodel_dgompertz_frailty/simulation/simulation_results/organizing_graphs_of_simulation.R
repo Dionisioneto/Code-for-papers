@@ -1,4 +1,5 @@
-setwd("~/Desktop/PhD/01_Joint_Model_Defective_Frailty/sim_MC_frailtydgomp/cen1")
+setwd("C:\\Users\\dadsn\\Documents\\Code-for-papers\\jointmodel_dgompertz_frailty\\simulation")
+
 library(dplyr)
 #library(tidyverse)
 library(patchwork) 
@@ -249,7 +250,7 @@ tabela_completa <- tabela_completa %>%
       parametro == "gamma1" ~ "gamma[0*1]", 
       parametro == "gamma2" ~ "gamma[11]",
       parametro == "psi1" ~ "psi[1]",
-      parametro == "sd.frailty0" ~ "varphi",
+      parametro == "sd.frailty0" ~ "omega1",
       parametro == "beta0" ~ "beta[0]",
       parametro == "beta1" ~ "beta[1]",
       parametro == "beta2" ~ "beta[2]",
@@ -260,7 +261,6 @@ tabela_completa <- tabela_completa %>%
       TRUE ~ parametro
     )
   )
-
 # Garantir que a ordem dos painéis seja mantida (usando a ordem do df1)
 ordem_paineis <- unique(df1$parametro)
 ordem_labels <- tabela_completa$param_label[match(ordem_paineis, tabela_completa$parametro)]
@@ -270,20 +270,20 @@ tabela_completa$param_label <- factor(tabela_completa$param_label, levels = orde
 tema_artigo <- theme_bw() +
   theme(
     strip.background = element_blank(),
-    strip.text = element_text(color = "black", size = 11),
+    strip.text = element_text(color = "black", size = 20, margin = margin(t = 1, b = 2)),
     panel.grid.minor = element_blank(),
-    plot.caption = element_text(hjust = 0.5, face = "bold", size = 12),
-    axis.title = element_text(size = 14),
-    legend.title = element_blank(), # Remove o título da legenda para ficar mais limpo
+    panel.spacing = unit(0.35, "lines"),
+    plot.caption = element_text(hjust = 0.5, face = "bold", size = 22),
+    axis.title = element_text(size = 20),
+    legend.title = element_blank(),
     legend.position = "bottom",
-    legend.text = element_text(size = 14), 
-    axis.title.x = element_text(size = 14), 
-    axis.title.y = element_text(size = 14), 
-    
-    axis.text.x = element_text(size = 10, color = "black"), 
-    axis.text.y = element_text(size = 10, color = "black"),
+    legend.text = element_text(size = 20),
+    axis.title.x = element_text(size = 20, margin = margin(t = 8)),
+    axis.title.y = element_text(size = 20, margin = margin(r = 8)),
+    axis.text.x = element_text(size = 16, color = "black"),
+    axis.text.y = element_text(size = 16, color = "black"),
+    plot.margin = margin(t = 8, r = 22, b = 8, l = 8)
   )
-
 # theme(
 #   legend.position = "top",
 #   legend.title = element_text(size = 22),
@@ -339,8 +339,9 @@ p_cp <- tabela_completa %>%
   tema_artigo
 
 p_bias
+ggsave("p_bias.pdf", plot = p_bias, width = 6.0, height = 25, units = "in")
 p_cp
-
+ggsave("p_cp.pdf",   plot = p_cp,   width = 6.0, height =2, units = "in")
 
 # 8. Juntar os gráficos lado a lado e unificar a legenda no fundo
 grafico_final <- (p_bias | p_cp) + 
@@ -389,14 +390,14 @@ tabela_completa <- tabela_completa %>%
     param_label = case_when(
       parametro == "alpha" ~ "alpha",
       parametro == "gamma0" ~ "gamma[0]",
-      parametro == parametro == "gamma1" ~ "gamma[01]",,
-      parametro == "gamma2" ~ "gamma[2]",
+      parametro == "gamma1" ~ "gamma[0*1]", 
+      parametro == "gamma2" ~ "gamma[11]",
       parametro == "psi1" ~ "psi[1]",
-      parametro == "sd.frailty0" ~ "varphi",
+      parametro == "sd.frailty0" ~ "omega1",
       parametro == "beta0" ~ "beta[0]",
       parametro == "beta1" ~ "beta[1]",
       parametro == "beta2" ~ "beta[2]",
-      parametro == "sd.e10" ~ "sigma[varepsilon]",
+      parametro == "sd.e10" ~ "sigma[epsilon]",
       parametro == "sd.int" ~ "sigma[b[0]]",
       parametro == "sd.slo" ~ "sigma[b[1]]",
       parametro == "rho" ~ "rho",
@@ -428,304 +429,199 @@ summary_mc_oneminus = cbind(colMeans(cen_1_oneminus_100),
                              colMeans(cen_1_oneminus_1000))
 
 
-summary_mc_oneminus
-
-colnames(summary_mc_oneminus) = c(100, 300, 500, 1000)
+colnames(summary_mc_oneminus) = c("100", "300", "500", "1000")
 
 
-tc_vals = c(0.5, 1, 3, 5, 10, 15, 20, 25, 30, 35, 40)
+library(ggplot2)
+library(dplyr)
+library(patchwork)
 
-
-names_parameters_mc_oneminus = paste0(
-                                rep(tc_vals, times = length(text_measures)),
-                                "_",
-                                rep(text_measures, each = length(tc_vals)))
-
-
-rownames(summary_mc_oneminus) = names_parameters_mc_oneminus
-
-
-summary_mc_oneminus[23:33,]
-
-
-
-
-
-
-# Instale os pacotes caso não os tenha: install.packages(c("ggplot2", "tidyr", "dplyr", "scales", "tibble"))
-
-# 1. Função que esconde o texto abaixo de 1 e formata sem decimais os de 1 para cima
-formatador_x_oculto <- function(x) {
-  ifelse(is.na(x), NA, 
-         ifelse(x >= 1, 
-                sprintf("%.0f", x),  # Mostra o número (sem decimais) se for >= 1
-                ""))                 # Retorna vazio (esconde o texto) se for < 1
-}
-
-# 2. Seu tema (mantido igual)
-tema_artigo2 = theme_bw() +
+# 5. Tema otimizado para preencher a página sem desperdiçar margem interna
+tema_artigo <- theme_bw() +
   theme(
     strip.background = element_blank(),
-    strip.text = element_text(color = "black", size = 18),
+    strip.text = element_text(color = "black", size = 24, margin = margin(t = 1, b = 1)),
     panel.grid.minor = element_blank(),
-    plot.caption = element_text(hjust = 0.5, face = "bold", size = 12),
-    axis.title = element_text(size = 14),
-    legend.title = element_blank(), 
+    panel.spacing = unit(0.25, "lines"),
+    axis.title.x = element_text(size = 25, margin = margin(t = 8)),
+    axis.title.y = element_text(size = 25, margin = margin(r = 8)),
+    axis.text.x = element_text(size = 20, color = "black"),
+    axis.text.y = element_text(size = 19, color = "black"),
+    legend.title = element_blank(),
     legend.position = "bottom",
-    legend.text = element_text(size = 22), 
-    axis.title.x = element_text(size = 22), 
-    axis.title.y = element_text(size = 22), 
-    axis.text.x = element_text(size = 20, color = "black"), 
-    axis.text.y = element_text(size = 20, color = "black")
+    legend.text = element_text(size =26),
+    legend.key.width = unit(1.5, "cm"),
+    plot.margin = margin(t = 5, r = 16, b = 5, l = 5)
   )
 
-# 3. Gráfico
-ggplot(dados_df, aes(x = tempo, y = vies, color = tamanho_amostra, group = tamanho_amostra)) +
-  geom_line(linewidth = 1.5) +
-  geom_point(size = 2.5) +
-  scale_y_continuous(trans = pseudo_log_trans(base = 15)) +
-  scale_x_continuous(
-    breaks = tc_vals,              # Mantém todas as marcações (risquinhos)
-    labels = formatador_x_oculto   # Esconde o texto dos que são < 1
-  ) +
-  scale_color_discrete(labels = c("n=100", "n=300", "n=500", "n=1000")) +
-  labs(
-    x = "\n Time (Years)",
-    y = "Bias \n",
-    color = "Sample size (n) \n"
-  ) +
-  tema_artigo2
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-tabela_pivot_mc_oneminus = summary_mc_oneminus[23:33,] %>%
-              as.data.frame() %>%
-              rownames_to_column(var = "variavel") %>%
-              pivot_longer(
-                cols = -variavel, 
-                names_to = "tamanho_amostra", 
-                values_to = "valor"
-              ) %>%
-              separate(variavel, into = c("parametro", "metrica"), sep = "_", extra = "merge") %>%
-              mutate(tamanho_amostra = as.numeric(tamanho_amostra))
-
-
-tabela_completa <- tabela_completa %>%
-  mutate(
-    param_label = case_when(
-      parametro == "alpha" ~ "alpha",
-      parametro == "gamma0" ~ "gamma[0]",
-      parametro == "gamma1" ~ "gamma[1]",
-      parametro == "gamma2" ~ "gamma[2]",
-      parametro == "psi1" ~ "psi[1]",
-      parametro == "sd.frailty0" ~ "omega",
-      parametro == "beta0" ~ "beta[0]",
-      parametro == "beta1" ~ "beta[1]",
-      parametro == "beta2" ~ "beta[2]",
-      parametro == "sd.e10" ~ "sigma[epsilon]",
-      parametro == "sd.int" ~ "sigma[b[0]]",
-      parametro == "sd.slo" ~ "sigma[b[1]]",
-      parametro == "rho" ~ "rho",
-      TRUE ~ parametro
-    )
-  )
-
-
-tabela_pivot_mc_oneminus
-
-
-
-
-
-
-
-
-
-
-summary_oneminus = colMeans(cen_1_oneminus_100)
-
-# 1. Preparar o primeiro objeto (summary_mc)
-df1 = summary_mc[27:52, ] %>%
-  as.data.frame() %>%
-  rownames_to_column(var = "variavel") %>%
-  pivot_longer(cols = -variavel, names_to = "tamanho_amostra", values_to = "valor") %>%
-  separate(variavel, into = c("parametro", "metrica"), sep = "_", extra = "merge") %>%
-  mutate(
-    tamanho_amostra = as.numeric(tamanho_amostra),
-    modelo = "Frailty" # Identificador do modelo
-  )
-
-# 2. Preparar o segundo objeto (summary_mc0)
-df0 = summary_mc0[25:48, ] %>%
-  as.data.frame() %>%
-  rownames_to_column(var = "variavel") %>%
-  pivot_longer(cols = -variavel, names_to = "tamanho_amostra", values_to = "valor") %>%
-  separate(variavel, into = c("parametro", "metrica"), sep = "_", extra = "merge") %>%
-  mutate(
-    tamanho_amostra = as.numeric(tamanho_amostra),
-    modelo = "No Frailty" # Identificador do segundo modelo
-  )
-
-# 3. Unir os dois conjuntos de dados
-tabela_completa <- bind_rows(df1, df0)
-
-# 4. Mapear os parâmetros para expressões matemáticas (letras gregas)
-tabela_completa <- tabela_completa %>%
-  mutate(
-    param_label = case_when(
-      parametro == "alpha" ~ "alpha",
-      parametro == "gamma0" ~ "gamma[0]",
-      parametro == "gamma1" ~ "gamma[1]",
-      parametro == "gamma2" ~ "gamma[2]",
-      parametro == "psi1" ~ "psi[1]",
-      parametro == "sd.frailty0" ~ "omega",
-      parametro == "beta0" ~ "beta[0]",
-      parametro == "beta1" ~ "beta[1]",
-      parametro == "beta2" ~ "beta[2]",
-      parametro == "sd.e10" ~ "sigma[epsilon]",
-      parametro == "sd.int" ~ "sigma[b[0]]",
-      parametro == "sd.slo" ~ "sigma[b[1]]",
-      parametro == "rho" ~ "rho",
-      TRUE ~ parametro
-    )
-  )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-head(cen_1_oneminus_100)
-colMeans(cen_1_oneminus_100)
-
-
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_0oneminus_100$bias, type='l')
-
-
-colMeans(cen_1_oneminus_100)
-
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.1, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.2, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.3, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.4, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.5, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.6, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.7, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.8, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.9, type='l')
-plot(1:dim(cen_1_oneminus_100)[1], cen_1_oneminus_100$bias.10, type='l')
-
-
-
-
-tabela_completa %>%
+# 6. Gráfico da Esquerda: BIAS
+p_bias <- tabela_completa %>%
   filter(metrica == "bias") %>%
   ggplot(aes(x = tamanho_amostra, y = valor, color = modelo, shape = modelo, linetype = modelo)) +
-  geom_hline(yintercept = 0, linetype = "dashed", color = "gray3") + 
-  geom_line(linewidth = 0.7) +  
-  geom_point(size = 1.8) +
-  facet_wrap(~ param_label, ncol = 1, scales = "free_y", labeller = label_parsed) +
-  scale_x_continuous(breaks = c(100, 300, 500, 1000)) +
-  scale_y_continuous(labels = function(x) sprintf("%.3f", x),
-                     n.breaks = 4) +
-  scale_color_manual(values = c("#377eb8", "darkorange")) + # Azul para um, vermelho para o outro
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray30") + 
+  geom_line(linewidth = 1.0) +  
+  geom_point(size = 2.4) +
+  facet_wrap(~ param_label, ncol = 1, scales = "free", labeller = label_parsed) + 
+  scale_x_continuous(
+    breaks = c(100, 300, 500, 1000),
+    expand = expansion(mult = c(0.05, 0.08))
+  ) +
+  scale_y_continuous(
+    labels = function(x) sprintf("%.3f", x),
+    n.breaks = 3
+  ) +
+  scale_color_manual(values = c("#377eb8", "darkorange")) + 
   labs(
-    x = "\n Sample size (n)",
-    y = "Bias \n"
+    x = "Sample size (n)",
+    y = "Bias"
   ) +
   tema_artigo
 
+# 7. Gráfico da Direita: COVERAGE PROBABILITY
+p_cp <- tabela_completa %>%
+  filter(metrica == "cp") %>%
+  ggplot(aes(x = tamanho_amostra, y = valor, color = modelo, shape = modelo, linetype = modelo)) +
+  geom_hline(yintercept = 0.95, linetype = "dashed", color = "gray30") + 
+  geom_line(linewidth = 1.0) + 
+  geom_point(size = 2.4) +
+  facet_wrap(~ param_label, ncol = 1, scales = "free", labeller = label_parsed) +
+  scale_x_continuous(
+    breaks = c(100, 300, 500, 1000),
+    expand = expansion(mult = c(0.05, 0.08))
+  ) +
+  scale_y_continuous(
+    labels = function(x) sprintf("%.3f", x),
+    limits = c(NA, 1),
+    n.breaks = 3
+  ) +
+  scale_color_manual(values = c("#377eb8", "darkorange")) +
+  labs(
+    x = "Sample size (n)",
+    y = "Coverage Probability"
+  ) +
+  tema_artigo
+
+# 8. Unir os dois painéis com legenda única e rótulos (a) e (b)
+grafico_final <- (p_bias | p_cp) +
+  plot_layout(guides = "collect") &
+  theme(
+    legend.position = "bottom",
+    plot.tag = element_text(size = 20, face = "bold"),
+    plot.tag.position = "bottom"
+  )
+
+# 9. Salvar na proporção exata da área útil da página
+ggsave(
+  "simulacao_completa.pdf",
+  plot = grafico_final,
+  width = 11,
+  height = 21,
+  units = "in"
+)
+
+
+# 
+# summary_mc_oneminus = summary_mc_oneminus %>%
+#           as.data.frame() %>%
+#           filter(!rownames(.) %in% c("40_bias", "40_mean", "40_sd", "40_cp"))
+
+library(dplyr)
+library(tidyr)
+library(stringr)
+library(tibble)
+library(ggplot2)
+
+tempos <- c(0.5, 1, 3, 5, 10, 15, 20, 25, 30, 35, 40)
+
+extrair_metrica <- function(dados, prefixo, nome_coluna) {
+  dados %>%
+    as.data.frame() %>%
+    rownames_to_column(var = "metrica") %>%
+    filter(str_detect(metrica, paste0("^", prefixo, "(\\.|$)"))) %>%
+    mutate(Time = tempos) %>%
+    filter(Time != 40) %>%
+    pivot_longer(
+      cols = c(`100`, `300`, `500`, `1000`),
+      names_to = "n",
+      values_to = nome_coluna
+    ) %>%
+    mutate(
+      n = factor(
+        n,
+        levels = c("100", "300", "500", "1000"),
+        labels = c("100", "300", "500", "1000")
+      )
+    )
+}
+
+df_bias <- extrair_metrica(summary_mc_oneminus, "bias", "Bias")
+df_sd   <- extrair_metrica(summary_mc_oneminus, "sd",   "SD")
+
+ggplot(df_bias, aes(x = Time, y = Bias, color = n, group = n)) +
+  geom_line(linewidth = 2) +
+  geom_point(size = 3) +
+  scale_x_continuous(
+    breaks = tempos,
+    labels = c("", "1", "3", "5", "10", "15", "20", "25", "30", "35", "40")
+  ) +
+  scale_y_continuous(
+    breaks = seq(0, -1, by = -0.1)
+  ) +
+  labs(
+    x = "Time (Years)",
+    y = "Bias",
+    color = "Sample size"
+  ) +
+  theme_bw(base_size = 16) +
+  theme(
+    legend.position = "top",
+    legend.title = element_text(size = 28),
+    legend.text  = element_text(size = 30),
+    strip.text   = element_text(size = 30),
+    panel.grid.minor = element_blank(),
+    
+    axis.title.x = element_text(size = 30, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 30,  margin = margin(r = 15)), 
+    
+    axis.text.x = element_text(size = 30, color = "black"), 
+    axis.text.y = element_text(size = 30, color = "black"),
+    
+    axis.ticks = element_line(linewidth = 1, color = "black") 
+  )
 
 
 
-
-
-
-
+ggplot(df_sd, aes(x = Time, y = SD, color = n, group = n)) +
+  geom_line(linewidth = 2) +
+  geom_point(size = 3) +
+  scale_x_continuous(
+    breaks = tempos,
+    labels = c("", "1", "3", "5", "10", "15", "20", "25", "30", "35", "40")
+  ) +
+  # scale_y_continuous(
+  #   breaks = seq(0, -1, by = -0.1)
+  # ) +
+  labs(
+    x = "Time (Years)",
+    y = "Standard deviation",
+    color = "Sample size"
+  ) +
+  theme_bw(base_size = 16) +
+  
+  theme(
+    legend.position = "top",
+    legend.title = element_text(size = 28),
+    legend.text  = element_text(size = 30),
+    strip.text   = element_text(size = 30),
+    panel.grid.minor = element_blank(),
+    
+    axis.title.x = element_text(size = 30, margin = margin(t = 15)), 
+    axis.title.y = element_text(size = 30,  margin = margin(r = 15)), 
+    
+    axis.text.x = element_text(size = 30, color = "black"), 
+    axis.text.y = element_text(size = 30, color = "black"),
+    
+    axis.ticks = element_line(linewidth = 1, color = "black") 
+  )
 
 
