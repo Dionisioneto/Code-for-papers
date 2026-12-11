@@ -83,22 +83,13 @@ gen.joint.cure.dgompertz = function(n, alpha, gammas, sd.fr, betas.fixed, sd.e1,
   colnames(survDat) = c("time", "delta")
   survDat = data.frame(id=1:n, survDat, binXs, b_int, b_slo, p_par)
   
-  # ---------------------------------------------------------
-  # CORREÇÃO: Truncar os dados longitudinais pelo tempo de sobrevida
-  # ---------------------------------------------------------
-  
-  # 1. Traz o tempo de sobrevivência/censura para o dataset longitudinal
   longDat = merge(longDat, survDat[, c("id", "time")], by="id")
-  
-  # 2. Mantém apenas as medidas longitudinais que ocorreram ANTES ou NO MOMENTO do evento/censura
   longDat = longDat[longDat$timej <= longDat$time, ]
-  
-  # 3. Remove a coluna 'time' do dataset longitudinal (mantém o dataset limpo, pois 'time' já está no survDat)
+
   longDat$time = NULL
   
-  # 4. (Opcional, mas recomendado) Reordena os dados por indivíduo e tempo
   longDat = longDat[order(longDat$id, longDat$timej), ]
-  rownames(longDat) = NULL # reseta os índices das linhas
+  rownames(longDat) = NULL 
   
   # ---------------------------------------------------------
   
